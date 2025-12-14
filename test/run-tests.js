@@ -14,7 +14,7 @@ const userEvents = require( "./user-events-mock.js" );
 // CONSTANTS
 const BROWSER1 = "\"C:\\Program Files\\Google\\Chrome\\Application\"";
 const BROWSER2 = "chromium-browser";
-const HOME = "http://localhost:8080/";
+const HOME = "http://localhost:8081/";
 const TESTS_FOLDER = "test/tests/";
 const INDEX_FILE = "test/index.html";
 const TEMPLATE_FILE = "test/index-template.html";
