@@ -1,0 +1,864 @@
+<!DOCTYPE html>
+<html>
+	<head>
+		<title>Data Edit</title>
+		<script src="../build/pi-latest.js"></script>
+		<style>
+			html, body {
+				background-color: black;
+			}
+			#data-text-container {
+				display: none;
+				position: absolute;
+				width: 900px;
+				height: 300px;
+				left: calc(50% - 450px);
+				top: calc(50% - 150px);
+				z-index: 99;
+				background-color: rgba(255,255,255,0.9);
+				color: rgb(68, 68, 68);
+				padding: 15px;
+				border: 1px solid black;
+				border-radius: 3px;
+			}
+			#data-text-container label {
+				margin-bottom: 8px;
+				display: block;
+			}
+			#data-text-container textarea {
+				display: block;
+				width: calc( 100% - 5px );
+				height: 240px;
+				margin-bottom: 5px;
+				resize: none;
+				overflow: auto;
+				white-space: nowrap;
+				cursor: text;
+			}
+			#data-text-container input[type="button"] {
+				margin-right: 15px;
+				border-radius: 5px;
+				padding: 5px;
+				width: 100px;
+				cursor: pointer;
+				background-color: #77a;
+				border: 1px solid #99e;
+				color: #0d0d0d;
+			}
+			#data-text-container input[type="button"]:hover {
+				background-color: #558;
+			}
+			.buttons {
+				display: flex;
+				justify-content: space-around;
+			}
+		</style>
+	</head>
+<body>
+
+<div id="data-text-container">
+	<label for="data-text">Data Value</label>
+	<textarea id="data-text"></textarea>
+	<div class="buttons">
+		<input id="update-btn" type="button" value="Update" />
+		<input id="reset-btn" type="button" value="Reset" />
+		<input id="copy-btn" type="button" value="Copy" />
+		<input id="close-btn" type="button" value="Close" />
+	</div>
+</div>
+
+<script>
+
+"use strict";
+
+let g_data = [];
+let g_size = [ 16, 16 ];
+let g_drawArea = {
+	"x": 0,
+	"y": 0,
+	"width": 0,
+	"height": 0
+};
+let g_screen = null;
+let g_color = 15;
+let g_showGrid = false;
+let g_drawing = {
+	"drawing": false,
+	"last": false
+};
+let g_showingMenu = false;
+let g_resetActions = [];
+let g_state = "";
+let g_menuInputActive = false;
+
+const g_states = {
+	"menu": { "allow-menu": true },
+	"drawing": { "allow-menu": true },
+	"set-color": { "allow-menu": true },
+	"set-data-size": { "allow-menu": false },
+	"manage-data-values": { "allow-menu": false },
+	"set-palette-color": { "allow-menu": true },
+	"manage-palette-color": { "allow-menu": false }
+};
+
+// Close modal popup
+document.getElementById( "close-btn" ).addEventListener( "click", () => {
+	document.getElementById( "data-text-container" ).style.display = "none";
+} );
+
+// Setup Menu
+$.ready( () => {
+	g_screen = $.screen( { "aspect": "320x200", "willReadFrequently": true } );
+	$.setEnableContextMenu( false );
+	$.setFont( 2 );
+	loadState();
+	stateDraw();
+} );
+
+// Copy Button
+document.getElementById( "copy-btn" ).addEventListener( "click", copyButtonClick );
+
+function setupMenuInput() {
+	if( !g_menuInputActive ) {
+		$.onkey( "Digit0", "down", stateMenu );
+		$.onkey( "Digit1", "down", stateColor );
+		$.onkey( "Digit2", "down", stateDataSize );
+		$.onkey( "Digit3", "down", toggleGrid );
+		$.onkey( "Digit4", "down", stateManageData );
+		$.onkey( "Digit5", "down", statePaletteColor );
+		$.onkey( "Digit6", "down", stateManagePalette );
+		g_menuInputActive = true;
+	}
+}
+
+function removeMenuInput() {
+	if( g_menuInputActive ) {
+		$.offkey( "Digit0", "down", stateMenu );
+		$.offkey( "Digit1", "down", stateColor );
+		$.offkey( "Digit2", "down", stateDataSize );
+		$.offkey( "Digit3", "down", toggleGrid );
+		$.offkey( "Digit4", "down", stateManageData );
+		$.offkey( "Digit5", "down", statePaletteColor );
+		$.offkey( "Digit6", "down", stateManagePalette );
+		g_menuInputActive = false;
+	}
+}
+
+function setState( state ) {
+	g_state = state;
+	g_resetActions.forEach( action => action() );
+	g_resetActions = [];
+
+	if( g_states[ g_state ][ "allow-menu" ] ) {
+		setupMenuInput();
+	} else {
+		removeMenuInput();
+	}
+}
+
+function drawColorBox( x, y, size, c, b ) {
+	if( !b ) {
+		b = "#888";
+	}
+	$.setColor( b );
+	$.rect( x, y, size, size );
+	$.setColor( c );
+	$.rect( x, y, size - 2, size - 2, c );
+}
+
+function drawHeader() {
+	$.cls();
+	$.setColor( "#fff" );
+	$.setPos( 0, 0 );
+	$.print( " 0 - Menu", true );
+	$.setColor( "#aaa" );
+	$.line( 8, 11, 305, 11 );
+	$.setColor( "#555" );
+	drawColorBox( 306, 0, 12, g_color );
+}
+
+function toggleGrid() {
+	g_showGrid = !g_showGrid;
+	if( g_state === "drawing" ) {
+		stateDraw();
+	} else if( g_state === "menu" ) {
+		drawMenu();
+	}
+}
+
+function drawMenu() {
+	drawHeader();
+	let gridStatus = "Off";
+	if( g_showGrid ) {
+		gridStatus = "On";
+	}
+	$.setColor( "#aaa" );
+	$.setPos( 0, 2 );
+	$.print( " 0. Toggle Menu" );
+	$.print( " 1. Set Color" );
+	$.print( " 2. Set Data Size" );
+	$.print( ` 3. Toggle Grid: ${gridStatus}` );
+	$.print( " 4. Manage Data Values" );
+	$.print( " 5. Set Palette Color" );
+	$.print( " 6. Manage Palette Colors" );
+}
+
+function clearData() {
+	g_data = [];
+	for( let y = 0; y < g_size[ 1 ]; y += 1 ){
+		g_data.push( [] );
+		for( let x = 0; x < g_size[ 0 ]; x += 1 ) {
+			g_data[ y ].push( 0 );
+		}
+	}
+}
+
+function copyButtonClick() {
+	const textarea = document.getElementById( "data-text" );
+	const text = textarea.value;
+	const dataLabel = document.querySelector( "#data-text-container label" );
+
+	// Copy text to clipboard
+	navigator.clipboard.writeText( text ).then( () => {
+		if( dataLabel.textContent.indexOf( "Data Values" ) > -1 ) {
+			dataLabel.innerHTML = "Data Values - <span style='font-weight: bold; color: black;'>" +
+				"Data copied to clipboard.</span>";
+		} else {
+			dataLabel.innerHTML = "Color Palette Values - " +
+			"<span style='font-weight: bold; color: black;'>Data copied to clipboard.</span>";
+		}
+	} ).catch( err => {
+		console.error( "Error copying text: ", err );
+	} );
+}
+
+function loadState() {
+	const dataValues = localStorage.getItem( "dataedit-values" );
+	if(dataValues !== null) {
+		g_data = JSON.parse( dataValues );
+	} else {
+		clearData();
+	}
+	const colorValues = localStorage.getItem( "dataedit-colors" );
+	if(colorValues !== null) {
+		const colors = JSON.parse(colorValues);
+		colors.forEach( ( c, i ) => {
+			$.setPalColor( i, c );
+		} );
+	}
+}
+
+function saveState() {
+	localStorage.setItem( "dataedit-values", JSON.stringify( g_data ) );
+	localStorage.setItem( "dataedit-colors", JSON.stringify( $.getPal() ) );
+}
+
+/*************
+ * States
+ * ***********/
+
+function stateMenu() {
+	setState( "menu" );
+	g_showingMenu = !g_showingMenu
+	if( !g_showingMenu ) {
+		stateDraw();
+		return;
+	}
+	drawMenu();
+}
+
+function stateDraw() {
+	setState( "drawing" );
+	g_showingMenu = false;
+	g_resetActions.push( stopDrawing );
+	drawHeader();
+	startDrawing();
+	updateDrawImage();
+
+	function updateDrawImage() {
+		let x = $.width() - g_size[ 0 ] - 10;
+		let y = 20;
+		$.setColor( "#333" );
+		$.rect( x - 3, y - 3, g_size[ 0 ] + 6, g_size[ 1 ] + 6 );
+		$.put( g_data, x, y );
+		g_drawArea.px = x;
+		g_drawArea.py = y;
+		let maxWidth = $.width() - g_size[ 0 ] + 10;
+		let maxHeight = $.height() - 25;
+		let width = Math.floor( maxWidth / g_size[ 0 ] );
+		let height = Math.floor( maxHeight / g_size[ 0 ] );
+		if( width > height ) {
+			width = height;
+		} else {
+			height = width;
+		}
+		g_drawArea.x = 9;
+		g_drawArea.y = 17;
+		g_drawArea.width = width;
+		g_drawArea.height = height;
+
+		$.cls( 8, 16, width * g_size[ 0 ] + 2, height * g_size[ 1 ] + 2 );
+		for( x = 0; x < g_size[ 0 ]; x += 1 ) {
+			for( y = 0; y < g_size[ 1 ]; y += 1 ) {
+				drawPixel( x, y );
+			}
+		}
+
+		$.setColor( "#333" );
+		if( !g_showGrid ) {
+			$.rect( 8, 16, width * g_size[ 0 ] + 2, height * g_size[ 1 ] + 2 );
+		}
+	}
+
+	function startDrawing() {
+		$.onmouse( "down", drawMouseDown );
+		$.onmouse( "move", drawMouseMove );
+		$.onmouse( "up", drawMouseUp );
+		$.onkey( "ArrowLeft", "down", shiftLeft );
+		$.onkey( "ArrowUp", "down", shiftUp );
+		$.onkey( "ArrowRight", "down", shiftRight );
+		$.onkey( "ArrowDown", "down", shiftDown );
+	}
+
+	function stopDrawing() {
+		$.offmouse( "down", drawMouseDown );
+		$.offmouse( "move", drawMouseMove );
+		$.offmouse( "up", drawMouseUp );
+		$.offkey( "ArrowLeft", "down", shiftLeft );
+		$.offkey( "ArrowUp", "down", shiftUp );
+		$.offkey( "ArrowRight", "down", shiftRight );
+		$.offkey( "ArrowDown", "down", shiftDown );
+	}
+
+	function drawMouseDown( mouse ) {
+		g_drawing.drawing = true;
+		g_drawing.last = [ mouse.x, mouse.y ];
+		
+		let x = Math.floor( ( mouse.x - g_drawArea.x ) / g_drawArea.width );
+		let y = Math.floor( ( mouse.y - g_drawArea.y ) / g_drawArea.height );
+		if( x < g_data.length && x >= 0 && y < g_data[ x ].length ) {
+			if( mouse.buttons === 1 ) {
+				g_data[ y ][ x ] = g_color;
+			} else {
+				g_data[ y ][ x ] = 0;
+			}
+			drawPixel( x, y );
+		}
+	}
+
+	function drawMouseMove( mouse ) {
+		if( g_drawing.drawing ) {
+			let x = Math.floor( ( mouse.x - g_drawArea.x ) / g_drawArea.width );
+			let y = Math.floor( ( mouse.y - g_drawArea.y ) / g_drawArea.height );
+			if( x < g_data.length && x >= 0 && y < g_data[ x ].length ) {
+				if( mouse.buttons === 1 ) {
+					g_data[ y ][ x ] = g_color;
+				} else {
+					g_data[ y ][ x ] = 0;
+				}
+				drawPixel( x, y );
+			}
+		}
+	}
+
+	function drawMouseUp() {
+		g_drawing.drawing = false;
+		saveState();
+	}
+
+	function drawPixel( x, y ) {
+		$.cls( g_drawArea.px, g_drawArea.py, g_size[ 0 ], g_size[ 1 ] );
+		$.put( g_data, g_drawArea.px, g_drawArea.py );
+		if( g_showGrid ) {
+			$.setColor( "#333" );
+			$.rect(
+				g_drawArea.x + x * g_drawArea.width - 1,
+				g_drawArea.y + y * g_drawArea.height - 1,
+				g_drawArea.width + 1,
+				g_drawArea.height + 1,
+				g_data[ y ][ x ]
+			);
+		} else {
+			$.setColor( g_data[ y ][ x ] );
+			$.rect(
+				g_drawArea.x + x * g_drawArea.width,
+				g_drawArea.y + y * g_drawArea.height,
+				g_drawArea.width,
+				g_drawArea.height,
+				g_data[ y ][ x ]
+			);
+		}
+	}
+
+	function shiftLeft() {
+		let temp = [];
+		for( let y = 0; y < g_data.length; y += 1 ) {
+			temp.push( [] );
+			for( let x = 1; x < g_data[ y ].length; x += 1 ) {
+				temp[ y ].push( g_data[ y ][ x ] );
+				if( x === g_data[ y ].length - 1 ) {
+					temp[ y ].push( g_data[ y ][ 0 ] );
+				}
+			}
+		}
+		g_data = temp;
+		saveState();
+		updateDrawImage();
+	}
+
+	function shiftUp() {
+		let temp = [];
+		for( let y = 0; y < g_data.length; y += 1 ) {
+			temp.push( [] );
+			for( let x = 0; x < g_data[ y ].length; x += 1 ) {
+				temp[ y ].push( 0 );
+			}
+		}
+		for( let y = 0; y < g_data.length; y += 1 ) {
+			for( let x = 0; x < g_data[ y ].length; x += 1 ) {
+				if( y === g_data.length - 1 ) {
+					temp[ y ][ x ] = g_data[ 0 ][ x ];
+				} else {
+					temp[ y ][ x ] = g_data[ y + 1 ][ x ];
+				}
+			}
+		}
+		g_data = temp;
+		saveState();
+		updateDrawImage();
+	}
+
+	function shiftRight() {
+		let temp = [];
+		for( let y = 0; y < g_data.length; y += 1 ) {
+			temp.push( [] );
+			for( let x = 0; x < g_data[ y ].length; x += 1 ) {
+				temp[ y ].push( 0 );
+			}
+		}
+		for( let y = 0; y < g_data.length; y += 1 ) {
+			for( let x = 1; x < g_data[ y ].length; x += 1 ) {
+				temp[ y ][ x ] = g_data[ y ][ x - 1 ];
+				if( x === g_data[ y ].length - 1 ) {
+					temp[ y ][ 0 ] = g_data[ y ][ x ];
+				}
+			}
+		}
+		g_data = temp;
+		saveState();
+		updateDrawImage();
+	}
+
+	function shiftDown() {
+		let temp = [];
+		for( let y = 0; y < g_data.length; y += 1 ) {
+			temp.push( [] );
+			for( let x = 0; x < g_data[ y ].length; x += 1 ) {
+				temp[ y ].push( 0 );
+			}
+		}
+		for( let y = 1; y < g_data.length; y += 1 ) {
+			for( let x = 0; x < g_data[ y ].length; x += 1 ) {
+				temp[ y ][ x ] = g_data[ y - 1 ][ x ];
+				if( y === g_data.length - 1 ) {
+					temp[ 0 ][ x ] = g_data[ y ][ x ];
+				}
+			}
+		}
+		g_data = temp;
+		saveState();
+		updateDrawImage();
+	}
+}
+
+function stateColor() {
+	setState( "set-color" );
+	g_resetActions.push( resetInput );
+	drawHeader( true );
+	$.setPos( 0, 3 );
+	$.setColor( "#fff" );
+	$.print( "Set Color", true, true );
+
+	let offX = 25;
+	let offY = 40;
+	let row = 0;
+	let col = 0;
+	let size = 12;
+	let cols = 20;
+	let pixels = [];
+	let hitBox = {
+		"x": offX - 1,
+		"y": offY - 1,
+		"width": size * ( cols + 1 ) + 2,
+		"height": size * 12 + 2
+	};
+	$.setColor( "#555" );
+	$.rect( hitBox );
+	for( let c = 0; c < 252; c += 1 ) {
+		const pos = [ col + offX, row + offY ];
+		pixels.push( pos );
+		drawColorBox( col + offX, row + offY, size, c );
+		if( c === g_color ) {
+			const color = $.getPal()[ c ];
+			if( color.r + color.g + color.b > 180 ) {
+				$.setColor( "black" );
+			} else {
+				$.setColor( "white" );
+			}
+			$.setPosPx( pos[ 0 ] + 2, pos[ 1 ] + 1 );
+			$.print( "c" );
+		}
+		col += size;
+		if( col > size * cols ) {
+			col = 0;
+			row += size;
+		}
+	}
+
+	$.onmouse( "down", mouseDown, false, hitBox );
+
+	function mouseDown( mouse ) {
+		let c = -1;
+		pixels.forEach( ( p, i ) => {
+			if(
+				mouse.x > p[ 0 ] && mouse.x < p[ 0 ] + size &&
+				mouse.y > p[ 1 ] && mouse.y < p[ 1 ] + size
+			) {
+				c = i;
+			}
+		} );
+		///const c = $.get( mouse.x, mouse.y, mouse.x, mouse.y )[ 0 ][ 0 ];
+		if( c < 1 ) {
+			$.setPos( 0, 2 );
+			$.setColor( "red" );
+			$.print( "Invalid color choice", true, true );
+			return;
+		}
+		g_color = c;
+		stateDraw();
+	}
+
+	function resetInput() {
+		$.offmouse( "down", mouseDown );
+	}
+}
+
+async function stateDataSize() {
+	setState( "set-data-size" );
+	drawHeader();
+	$.setColor( "#888" );
+	$.setPos( 0, 2 );
+	$.print( `Current Size: (${g_size[ 0 ]}x${g_size[ 1 ]})` );
+	$.print();
+	$.print( "Set New Data Size" );
+
+	// Get the width
+	let width = -1;
+	while( width < 5 || width > 50 ) {
+		width = await $.input( "Width (5 - 50): ", null, true, true, false );
+	}
+	g_size[ 0 ] = width;
+
+	// Get the height
+	let height = -1;
+	while( height < 5 || height > 50 ) {
+		height = await $.input( "Height (5 - 50): ", null, true, true, false );
+	}
+	g_size[ 1 ] = height;
+
+	
+	// Copy data
+	let g_dataCopy = [];
+	for( let y = 0; y < g_size[ 1 ]; y += 1 ) {
+		g_dataCopy.push( [] );
+		for( let x = 0; x < g_size[ 0 ]; x += 1 ) {
+			if( g_data.length > y && g_data[ y ].length > x ) {
+				g_dataCopy[ y ].push( g_data[ y ][ x ] );
+			} else {
+				g_dataCopy[ y ].push( 0 );
+			}
+		}
+	}
+	g_data = g_dataCopy;
+	stateDraw();
+}
+
+function stateManageData() {
+	setState( "manage-data-values" );
+	drawHeader();
+
+	const container = document.getElementById( "data-text-container" );
+	const dataText = document.getElementById( "data-text" );
+	const dataLabel = document.querySelector( "#data-text-container label" );
+	const containerWidth = Math.min( Math.max( g_size[ 0 ] * 35, 400 ), 1000 );
+	container.style.width = containerWidth + "px";
+	container.style.left = `calc(50% - ${containerWidth / 2}px)`;
+	container.style.display = "block";
+	dataLabel.innerHTML = "Data Values";
+	document.getElementById( "reset-btn" ).addEventListener( "click", resetButtonClick );
+	document.getElementById( "close-btn" ).addEventListener( "click", closeButtonClick );
+	document.getElementById( "update-btn" ).addEventListener( "click", updateButtonClick );
+	updateDataValues();
+
+	function updateDataValues() {
+		let msg = "[";
+		let line = "";
+		g_data.forEach( row => {
+			line = "\n  [";
+			for( let i = 0; i < row.length; i += 1 ) {
+				line += row[ i ].toString().padStart( 3, " " ) + ","
+				//line += row[ i ] + ","
+			}
+			msg += line.substring( 0, line.length - 1 ) + "],";
+			line = "";
+		} );
+		msg = msg.substring( 0, msg.length - 1 );
+		msg += "\n]";
+		dataText.value = msg;
+	}
+
+	function updateButtonClick() {
+		const pal = $.getPal();
+		try {
+			const data = JSON.parse( dataText.value );
+			if( !Array.isArray( data ) ) {
+				throw "Outer data object must be array.";
+			}
+			data.forEach( row => {
+				if( !Array.isArray( row ) ) {
+					throw "Array inner row is not an array.";
+				}
+				row.forEach( val => {
+					if( isNaN( val ) ) {
+						throw "Inner row value is not a number.";
+					}
+					if( val >= pal.length || val < 0 ) {
+						throw `Value is not in range (0 - ${pal.length})` ;
+					}
+				} );
+			} );
+			g_data = data;
+			updateDataValues();
+			dataLabel.innerHTML = "Data Values - <span style='font-weight: bold; color: green;'>" +
+				"Data values updated successful.</span>";
+			saveState();
+		} catch( ex ) {
+			alert( `Error updating values: ${ex}` );
+			console.log( ex );
+		}
+	}
+
+	function resetButtonClick() {
+		clearData();
+		updateDataValues();
+		dataLabel.innerHTML = "Data Values - <span style='font-weight: bold; color: black;'>" +
+			"Data values reset successful.</span>";
+		saveState();
+	}
+	
+	function closeButtonClick() {
+		resetDataInput();
+	}
+
+	function resetDataInput() {
+		document.getElementById( "reset-btn" ).removeEventListener( "click", resetButtonClick );
+		document.getElementById( "close-btn" ).removeEventListener( "click", closeButtonClick );
+		document.getElementById( "update-btn" ).removeEventListener( "click", updateButtonClick );
+		stateDraw();
+	}
+}
+
+function statePaletteColor() {
+	setState( "set-palette-color" );
+	g_resetActions.push( clearInput );
+	drawHeader();
+	let offX = 50;
+	let offY = 50;
+	let width = 200;
+	let height = 100;
+	let hitBox = { "x": offX, "y": offY, "width": width, "height": height };
+	let color = null;
+	$.rect( offX - 1, offY - 1, width + 2, height + 2 );
+
+	$.setColor( "#555" );
+	for( let y = 0; y < height; y += 1 ) {
+		for( let x = 0; x < width; x += 1 ) {
+			const c2 = generateColor( x, y, width, height, 0.5 );
+			$.setColor( c2 );
+			$.pset( x + offX, y + offY );
+		}
+	}
+
+	$.onmouse( "move", getPickColor, false, hitBox );
+	$.onmouse( "up", setPickColor, true );
+
+	function getPickColor( mouse ) {
+		if( mouse.buttons > 0 ) {
+			color = $.getPixel( mouse.x, mouse.y );
+			$.setColor( color );
+			$.rect( hitBox.x - 1, hitBox.y - 1, hitBox.width + 2, hitBox.height + 2 );
+		}
+	}
+
+	function setPickColor() {
+		if( color ) {
+			$.setPalColor( g_color, color );
+			saveState();
+		}
+		$.offmouse( "move", getPickColor );
+		stateDraw();
+	}
+
+	function clearInput() {
+		$.offmouse( "move", getPickColor );
+		$.offmouse( "up", setPickColor );
+	}
+
+	function generateColor( x, y, xRange, yRange ) {
+		const clamp = ( value, min, max ) => Math.max( min, Math.min( max, value ) );
+
+		// Normalize x and y within their respective ranges
+		const normalizedX = clamp( x / xRange, 0, 1 );
+		const normalizedY = clamp( y / yRange, 0, 1 );
+
+		// Define a threshold for the gray column (e.g., 10% of the xRange)
+		const grayThreshold = 0.025;
+
+		if( normalizedX <= grayThreshold ) {
+			// If x falls in the gray column, return a grayscale color
+			const brightness = Math.round( normalizedY * 255 );
+			return [ brightness, brightness, brightness ];
+		}
+
+		// Calculate the hue for the remaining color spectrum
+		const hue = ( ( normalizedX - grayThreshold ) / ( 1 - grayThreshold ) ) * 360;
+
+		// Use normalizedY to determine saturation and lightness (brightness)
+		 // Full saturation for vivid colors
+		const saturation = 1;
+
+		// Lightness directly mapped from normalizedY
+		const lightness = normalizedY;
+
+		// Convert HSL to RGB
+		const hslToRgb = ( h, s, l ) => {
+			const c = ( 1 - Math.abs( 2 * l - 1 ) ) * s;
+			const x = c * ( 1 - Math.abs( ( h / 60 ) % 2 - 1 ) );
+			const m = l - c / 2;
+
+			let r = 0, g = 0, b = 0;
+			if( h >= 0 && h < 60 ) {
+				[ r, g, b ] = [ c, x, 0 ];
+			} else if( h >= 60 && h < 120 ) {
+				[ r, g, b ] = [ x, c, 0 ];
+			} else if( h >= 120 && h < 180 ){
+				[ r, g, b ] = [ 0, c, x ];
+			} else if( h >= 180 && h < 240 ){
+				[ r, g, b ] = [ 0, x, c ];
+			} else if( h >= 240 && h < 300 ) {
+				[ r, g, b ] = [ x, 0, c ];
+			} else if( h >= 300 && h <= 360 ){
+				[ r, g, b ] = [ c, 0, x ];
+			}
+			return [
+				Math.round( ( r + m ) * 255 ),
+				Math.round( ( g + m ) * 255 ),
+				Math.round( ( b + m ) * 255 ),
+			];
+		};
+
+		return hslToRgb( hue, saturation, lightness );
+	}
+}
+
+function stateManagePalette() {
+	setState( "manage-palette-color" );
+	g_resetActions.push( clearInput );
+	drawHeader();
+	setContainerText();
+	document.querySelector( "#data-text-container label" ).innerHTML = "Color Palette Values";
+	document.getElementById( "update-btn" ).addEventListener( "click", updateButton );
+	document.getElementById( "reset-btn" ).addEventListener( "click", resetButton );
+	document.getElementById( "close-btn" ).addEventListener( "click", closeButton );
+
+	function setContainerText() {
+		const container = document.getElementById( "data-text-container" );
+		const containerWidth = 800;
+		container.style.width = containerWidth + "px";
+		container.style.left = `calc(50% - ${containerWidth / 2}px)`;
+		container.style.display = "block";
+
+		let msg = "[";
+		let pal = $.getPal();
+		let line = "";
+		pal.forEach( ( c, i ) => {
+			if( i > 251 ) {
+				return;
+			}
+			line += ` "${$.util.rgbToHex( c.r, c.g, c.b, c.a )}",`;
+			if( line.length > 80 ) {
+				msg += "\n  " + line;
+				line = "";
+			}
+		} );
+		if( line === "" ) {
+			msg = msg.substring( 0, msg.lastIndexOf( "," ) );
+		} else {
+			msg += "\n  " + line.substring( 0, line.lastIndexOf( "," ) - 1 );
+		}
+		msg += "\n]";
+		const dataText = document.getElementById( "data-text" );
+		dataText.value = msg;
+	}
+
+	function updateButton() {
+		const dataText = document.getElementById( "data-text" );
+		try {
+			const data = JSON.parse( dataText.value );
+			if( !Array.isArray( data ) ) {
+				throw "Outer data object must be array.";
+			}
+			data.forEach( color => {
+				if( typeof color !== "string" ) {
+					throw "Color value must be a string.";
+				}
+			} );
+			data.forEach( ( c, i ) => {
+				$.setPalColor( i, c );
+			} );
+			document.querySelector( "#data-text-container label" ).innerHTML = "Color Palette " +
+				"Values - <span style='font-weight: bold; color: green;'>Color palette updated " +
+				"successfully!</span>";
+			saveState();
+		} catch( ex ) {
+			alert( `Error updating values: ${ex}` );
+			console.log( ex );
+		}
+	}
+
+	function resetButton() {
+		const pal = $.getDefaultPal();
+		pal.forEach( ( c, i ) => {
+			$.setPalColor( i, c );
+		} );
+		setContainerText();
+		document.querySelector( "#data-text-container label" ).innerHTML = "Color Palette Values" +
+			" - <span style='font-weight: bold;'>Color palette reset to default." +
+			"</span>";
+		saveState();
+	}
+
+	function closeButton() {
+		stateDraw();
+	}
+
+	function clearInput() {
+		document.getElementById( "close-btn" ).removeEventListener( "click", closeButton );
+		document.getElementById( "update-btn" ).removeEventListener( "click", updateButton );
+		document.getElementById( "reset-btn" ).removeEventListener( "click", resetButton );
+	}
+}
+
+</script>
+</body>
+</html>
